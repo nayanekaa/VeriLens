@@ -51,6 +51,8 @@ def create_report():
         run.font.name = "Calibri"
         run.font.size = Pt(11)
         run.font.color.rgb = color
+        if text.strip():
+            md_content.append(text + "\n\n")
         return p
 
     def add_h1(text):

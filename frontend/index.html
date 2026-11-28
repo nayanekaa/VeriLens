@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VeriLens — Multimodal Image Forensics Workstation</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <h1>VeriLens</h1>
+      <span class="subtitle">Physics-Guided Multimodal Image Forensics</span>
+    </div>
+    <div id="modelStatus" class="status-pill">Ready</div>
+  </header>
+
+  <main class="container">
+    <section class="upload-panel" id="dropZone">
+      <input type="file" id="fileInput" accept="image/*" hidden />
+      <div class="upload-content">
+        <h2>Inspect an Image for Tampering or AI Synthesis</h2>
+        <p>Drag &amp; drop a JPEG/PNG image here, or click to browse. Runs Spatial RGB, SRM Sensor Noise, 2D FFT, and EXIF/ELA fusion.</p>
+        <button id="browseBtn" class="btn-primary">Select Image</button>
+      </div>
+    </section>
+
+    <section id="loadingBar" class="loading hidden">
+      <div class="spinner"></div>
+      <span>Extracting SRM sensor residuals, 2D FFT spectrum &amp; running tri-modal fusion...</span>
+    </section>
+
+    <section id="resultsArea" class="results hidden">
+      <div class="verdict-banner" id="verdictBanner">
+        <div>
+          <span class="label">FORENSIC VERDICT</span>
+          <h2 id="verdictText">—</h2>
+          <p id="verdictSummary">—</p>
+        </div>
+        <div class="verdict-metrics">
+          <div class="metric-box">
+            <span class="metric-label">Confidence</span>
+            <span class="metric-value" id="confidenceVal">—</span>
+          </div>
+          <div class="metric-box">
+            <span class="metric-label">Tampered Area</span>
+            <span class="metric-value" id="areaVal">—</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="visual-grid">
+        <div class="card">
+          <h3>Original Input</h3>
+          <img id="imgOriginal" alt="Original" />
+        </div>
+        <div class="card">
+          <h3>SRM Sensor Noise Residual</h3>
+          <img id="imgSrm" alt="SRM Noise" />
+        </div>
+        <div class="card">
+          <h3>2D FFT Frequency Spectrum</h3>
+          <img id="imgFft" alt="FFT Spectrum" />
+        </div>
+        <div class="card">
+          <h3>Predicted Forgery Mask Overlay</h3>
+          <img id="imgOverlay" alt="Forgery Overlay" />
+        </div>
+      </div>
+
+      <div class="bottom-grid">
+        <div class="card">
+          <h3>Modality Attention Weights</h3>
+          <div id="modalityBars" class="bars-container"></div>
+        </div>
+        <div class="card">
+          <div class="report-header">
+            <h3>Automated Forensic Audit Report</h3>
+            <button id="downloadReportBtn" class="btn-secondary">Export JSON</button>
+          </div>
+          <ul id="findingsList" class="findings-list"></ul>
+          <div id="metaGrid" class="meta-grid"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

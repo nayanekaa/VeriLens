@@ -1,0 +1,72 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual environments
+venv/
+env/
+ENV/
+.venv/
+env.bak/
+venv.bak/
+
+# PyTorch checkpoints and models
+checkpoints/
+*.pt
+*.pth
+*.pwf
+*.bin
+*.safetensors
+
+# Evaluation & runtime artifacts
+robustness_curve.png
+*.log
+
+# Large Datasets (Keep data directory structure via .gitkeep)
+data/*
+!data/.gitkeep
+!data/authentic/.gitkeep
+!data/manipulated/.gitkeep
+!data/masks/.gitkeep
+
+# IDEs and Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+*.sublime-workspace
+*.sublime-project
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Testing & Coverage
+.coverage
+htmlcov/
+.pytest_cache/

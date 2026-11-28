@@ -1,0 +1,32 @@
+project:
+  name: "VeriLens-Forensics"
+  seed: 42
+
+data:
+  image_size: 256
+  authentic_dir: "data/authentic"
+  manipulated_dir: "data/manipulated"
+  masks_dir: "data/masks"
+  val_split: 0.2
+  num_workers: 2
+
+laundering:
+  enabled: true
+  jpeg_prob: 0.5
+  jpeg_quality_min: 40
+  jpeg_quality_max: 90
+  blur_prob: 0.25
+  resize_prob: 0.25
+
+model:
+  pretrained_backbone: true
+  meta_dim: 6
+  dropout: 0.35
+
+training:
+  epochs: 25
+  batch_size: 16
+  learning_rate: 0.0003
+  weight_decay: 0.0001
+  mask_loss_weight: 0.5
+  checkpoint_dir: "checkpoints"

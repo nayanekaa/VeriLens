@@ -4,7 +4,8 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 from torchvision import transforms
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
+import io
 from src.transforms import compute_fft_spectrum, extract_forensic_metadata, SocialMediaLaundering
 
 
@@ -94,8 +95,10 @@ def collect_dataset_samples(authentic_dir: str, manipulated_dir: str, masks_dir:
 
 class SyntheticDemoDataset(Dataset):
     """
-    In-memory synthetic dataset for instant pipeline verification without downloading
-    external datasets. Simulates authentic noise patterns vs. spliced periodic patches.
+    In-memory synthetic forensic dataset simulating natural multi-frequency scenes
+    with authentic camera sensor noise vs. realistic tampering attacks:
+    splicing (noise/JPEG mismatch), local blurring/inpainting, copy-move, and
+    periodic generative upsampling artifacts.
     """
 
     def __init__(self, num_samples: int = 32, image_size: int = 256, laundering=None):
@@ -107,31 +110,83 @@ class SyntheticDemoDataset(Dataset):
     def __len__(self):
         return self.num_samples
 
+    def _generate_scene(self, rng: np.random.Generator, noise_std: float) -> Image.Image:
+        h = w = self.image_size
+        y = np.linspace(0, 1, h, dtype=np.float32)[:, None]
+        x = np.linspace(0, 1, w, dtype=np.float32)[None, :]
+
+        freq1 = float(rng.uniform(3.0, 12.0))
+        freq2 = float(rng.uniform(3.0, 12.0))
+        phase1 = float(rng.uniform(0, 6.28))
+        phase2 = float(rng.uniform(0, 6.28))
+
+        c0 = 115.0 + 55.0 * np.sin(freq1 * x + phase1) * np.cos(freq2 * y + phase2)
+        c1 = 120.0 + 50.0 * np.cos(freq2 * x + phase2) + 25.0 * y
+        c2 = 110.0 + 50.0 * np.sin(freq1 * (x - y) + phase1)
+
+        base = np.stack([np.broadcast_to(c0, (h, w)), np.broadcast_to(c1, (h, w)), np.broadcast_to(c2, (h, w))], axis=-1).copy()
+        img = Image.fromarray(np.clip(base, 0, 255).astype(np.uint8), mode="RGB")
+        draw = ImageDraw.Draw(img)
+
+        # Add natural-like geometric structures
+        for _ in range(int(rng.integers(2, 5))):
+            x0, y0 = int(rng.integers(0, w - 40)), int(rng.integers(0, h - 40))
+            x1, y1 = min(w, x0 + int(rng.integers(25, 95))), min(h, y0 + int(rng.integers(25, 95)))
+            col = tuple(int(c) for c in rng.integers(30, 225, size=3))
+            if rng.random() < 0.5:
+                draw.ellipse([x0, y0, x1, y1], fill=col)
+            else:
+                draw.rectangle([x0, y0, x1, y1], fill=col)
+
+        noisy = np.array(img, dtype=np.float32) + rng.normal(0.0, noise_std, (h, w, 3))
+        return Image.fromarray(np.clip(noisy, 0, 255).astype(np.uint8), mode="RGB")
+
     def __getitem__(self, idx):
         rng = np.random.default_rng(idx + 100)
         label = idx % 2
+        h = w = self.image_size
 
-        # Base natural-like smooth gradient + sensor noise
-        x = np.linspace(0, 1, self.image_size)
-        y = np.linspace(0, 1, self.image_size)
-        xx, yy = np.meshgrid(x, y)
-        base = np.stack([
-            (xx * 180 + rng.normal(0, 8, (self.image_size, self.image_size))),
-            (yy * 180 + rng.normal(0, 8, (self.image_size, self.image_size))),
-            (((xx + yy) * 90) + rng.normal(0, 8, (self.image_size, self.image_size))),
-        ], axis=-1)
-        base = np.clip(base, 0, 255).astype(np.uint8)
-        pil_img = Image.fromarray(base, mode="RGB")
-
-        mask_np = np.zeros((self.image_size, self.image_size), dtype=np.float32)
+        base_noise = float(rng.uniform(3.5, 8.5))
+        pil_img = self._generate_scene(rng, noise_std=base_noise)
+        mask_np = np.zeros((h, w), dtype=np.float32)
 
         if label == 1:
-            # Inject a synthetic spliced patch with periodic checkerboard artifact
-            draw = ImageDraw.Draw(pil_img)
-            x0, y0 = int(rng.integers(32, 128)), int(rng.integers(32, 128))
-            x1, y1 = min(self.image_size - 16, x0 + 80), min(self.image_size - 16, y0 + 80)
-            draw.rectangle([x0, y0, x1, y1], fill=(210, 60, 60))
-            mask_np[y0:y1, x0:x1] = 1.0
+            attack_type = (idx // 2) % 4
+            x0, y0 = int(rng.integers(24, w // 2)), int(rng.integers(24, h // 2))
+            pw, ph = int(rng.integers(48, 96)), int(rng.integers(48, 96))
+            x1, y1 = min(w - 16, x0 + pw), min(h - 16, y0 + ph)
+
+            if attack_type == 0:
+                # Splicing with different noise level + JPEG history mismatch
+                buf = io.BytesIO()
+                pil_img.save(buf, format="JPEG", quality=int(rng.integers(50, 75)))
+                buf.seek(0)
+                pil_img = Image.open(buf).convert("RGB")
+                donor = self._generate_scene(rng, noise_std=float(rng.uniform(0.5, 2.0)))
+                patch = donor.crop((x0, y0, x1, y1))
+                pil_img.paste(patch, (x0, y0))
+                mask_np[y0:y1, x0:x1] = 1.0
+            elif attack_type == 1:
+                # Local blur / inpainting (noise void)
+                patch = pil_img.crop((x0, y0, x1, y1)).filter(ImageFilter.GaussianBlur(radius=float(rng.uniform(2.0, 4.0))))
+                pil_img.paste(patch, (x0, y0))
+                mask_np[y0:y1, x0:x1] = 1.0
+            elif attack_type == 2:
+                # Copy-move cloning within same image
+                sx0, sy0 = int(rng.integers(16, w // 2 - 16)), int(rng.integers(16, h // 2 - 16))
+                dx0, dy0 = min(w - (x1 - x0) - 8, sx0 + int(rng.integers(64, 110))), min(h - (y1 - y0) - 8, sy0 + int(rng.integers(40, 90)))
+                cw, ch = x1 - x0, y1 - y0
+                patch = pil_img.crop((sx0, sy0, sx0 + cw, sy0 + ch))
+                pil_img.paste(patch, (dx0, dy0))
+                mask_np[dy0 : dy0 + ch, dx0 : dx0 + cw] = 1.0
+            else:
+                # Generative upsampling periodic artifact (full-frame or regional)
+                arr = np.array(pil_img, dtype=np.float32)
+                yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+                period = float(rng.choice([2.0, 4.0]))
+                arr = arr + 8.0 * (np.sin(2.0 * np.pi * xx / period) * np.sin(2.0 * np.pi * yy / period))[:, :, None]
+                pil_img = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), mode="RGB")
+                mask_np[:, :] = 1.0
 
         if self.laundering is not None:
             pil_img = self.laundering(pil_img)

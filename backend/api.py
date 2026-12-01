@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from src.model import VeriLensNet
 from src.dataset import get_rgb_transform
 from src.transforms import compute_fft_spectrum, extract_forensic_metadata
+from src.physics_analyzer import PhysicsForensicAnalyzer
 from src.report_generator import generate_forensic_report
 
 app = FastAPI(title="VeriLens Forensic API", version="1.0.0")
@@ -34,6 +35,7 @@ if os.path.exists(CHECKPOINT_PATH):
 model.eval()
 
 rgb_transform = get_rgb_transform(256)
+physics_analyzer = PhysicsForensicAnalyzer()
 
 
 def pil_to_base64(img: Image.Image) -> str:
@@ -76,7 +78,7 @@ async def analyze_image(file: UploadFile = File(...)):
     with torch.no_grad():
         out = model(rgb_t, fft_t, meta_t)
         probs = torch.softmax(out["cls_logits"], dim=1)[0]
-        prob_manipulated = float(probs[1].item())
+        neural_prob = float(probs[1].item())
 
         mw = out["modality_weights"][0].cpu().numpy()
         modality_weights = {
@@ -86,7 +88,27 @@ async def analyze_image(file: UploadFile = File(...)):
             "Metadata (EXIF/ELA)": round(float(mw[3]), 4),
         }
 
-        mask_prob = torch.sigmoid(out["mask_logits"][0, 0]).cpu().numpy()
+        neural_mask = torch.sigmoid(out["mask_logits"][0, 0]).cpu().numpy()
+
+        # Domain-agnostic physical forensic verification (ELA, SRM, FFT, Copy-Move, Metadata)
+        phys = physics_analyzer.analyze(pil_img, meta_info)
+        phys_prob = phys["physics_prob"]
+
+        if phys_prob >= 0.40:
+            prob_manipulated = float(1.0 - (1.0 - neural_prob) * (1.0 - phys_prob))
+            ch = phys["channel_probs"]
+            ch_sum = sum(ch.values())
+            if ch_sum > 1e-6:
+                blended = {
+                    k: 0.35 * modality_weights[k] + 0.65 * (ch[k] / ch_sum)
+                    for k in modality_weights
+                }
+                b_sum = sum(blended.values())
+                modality_weights = {k: round(v / b_sum, 4) for k, v in blended.items()}
+        else:
+            prob_manipulated = neural_prob
+
+        mask_prob = np.clip(np.maximum(neural_mask, phys["physics_mask"]), 0.0, 1.0)
         tampered_area_pct = float((mask_prob > 0.5).mean() * 100.0)
 
         # Build visual maps
@@ -103,8 +125,9 @@ async def analyze_image(file: UploadFile = File(...)):
         prob_manipulated=prob_manipulated,
         modality_weights=modality_weights,
         tampered_area_pct=tampered_area_pct,
-        meta_info=meta_info,
+        meta_info=phys["extended_meta"],
         demo_mode=DEMO_MODE,
+        physics_evidence=phys["evidence"],
     )
 
     return {

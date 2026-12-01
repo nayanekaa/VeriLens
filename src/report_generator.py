@@ -7,6 +7,7 @@ def generate_forensic_report(
     tampered_area_pct: float,
     meta_info: dict,
     demo_mode: bool = False,
+    physics_evidence: list[str] | None = None,
 ) -> dict:
     """
     Deterministic Forensic Telemetry Engine.
@@ -58,6 +59,11 @@ def generate_forensic_report(
         findings.append(
             f"Elevated Error Level Analysis (ELA) variance ({meta_info['ela_std']:.4f}) indicates uneven JPEG re-compression."
         )
+
+    if physics_evidence:
+        for ev in physics_evidence:
+            if ev not in findings:
+                findings.append(ev)
 
     summary = (
         f"VeriLens classified this image as {verdict} ({confidence * 100:.1f}% confidence). "

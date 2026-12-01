@@ -50,8 +50,8 @@ def train_and_validate(args):
 
     image_size = cfg["data"]["image_size"]
     if args.demo:
-        print("[VeriLens] Using SyntheticDemoDataset for instant sanity check...")
-        full_dataset = SyntheticDemoDataset(num_samples=32, image_size=image_size, laundering=laundering)
+        print(f"[VeriLens] Using SyntheticDemoDataset ({args.samples} samples)...")
+        full_dataset = SyntheticDemoDataset(num_samples=args.samples, image_size=image_size, laundering=laundering)
     else:
         samples = collect_dataset_samples(
             cfg["data"]["authentic_dir"],
@@ -75,23 +75,40 @@ def train_and_validate(args):
     train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, num_workers=0)
     val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False, num_workers=0)
 
-    model = VeriLensNet(
-        meta_dim=cfg["model"]["meta_dim"],
-        pretrained=not args.demo and cfg["model"]["pretrained_backbone"],
-        dropout=cfg["model"]["dropout"],
-        ablation=args.ablation,
-    ).to(device)
+    use_pretrained = (not args.no_pretrained) and cfg["model"]["pretrained_backbone"]
+    try:
+        model = VeriLensNet(
+            meta_dim=cfg["model"]["meta_dim"],
+            pretrained=use_pretrained,
+            dropout=cfg["model"]["dropout"],
+            ablation=args.ablation,
+        ).to(device)
+    except Exception:
+        model = VeriLensNet(
+            meta_dim=cfg["model"]["meta_dim"],
+            pretrained=False,
+            dropout=cfg["model"]["dropout"],
+            ablation=args.ablation,
+        ).to(device)
+
+    if use_pretrained and device.type == "cpu":
+        # Freeze early pretrained EfficientNet stages on CPU for fast, stable transfer learning
+        for idx_layer, child in enumerate(model.spatial_features.children()):
+            if idx_layer < 6:
+                for p in child.parameters():
+                    p.requires_grad = False
 
     criterion = VeriLensJointLoss(mask_weight=cfg["training"]["mask_loss_weight"])
+    lr = args.lr or cfg["training"]["learning_rate"]
     optimizer = torch.optim.AdamW(
-        model.parameters(),
-        lr=cfg["training"]["learning_rate"],
+        filter(lambda p: p.requires_grad, model.parameters()),
+        lr=lr,
         weight_decay=cfg["training"]["weight_decay"],
     )
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
 
     os.makedirs(cfg["training"]["checkpoint_dir"], exist_ok=True)
-    best_auc = 0.0
+    best_score = -1.0
 
     for epoch in range(1, epochs + 1):
         model.train()
@@ -140,8 +157,9 @@ def train_and_validate(args):
             f"Val AUC: {auc:.4f} | Val F1: {f1:.4f} | Mask IoU: {val_iou:.4f}"
         )
 
-        if auc >= best_auc:
-            best_auc = auc
+        score = auc + 0.5 * f1 + 0.25 * val_iou
+        if score >= best_score:
+            best_score = score
             ckpt_path = os.path.join(
                 cfg["training"]["checkpoint_dir"], f"verilens_{args.ablation}_best.pt"
             )
@@ -155,6 +173,9 @@ if __name__ == "__main__":
     parser.add_argument("--ablation", type=str, default="full", choices=["rgb_only", "rgb_fft", "full"])
     parser.add_argument("--epochs", type=int, default=None)
     parser.add_argument("--batch-size", type=int, default=None)
+    parser.add_argument("--lr", type=float, default=None)
+    parser.add_argument("--samples", type=int, default=128, help="Synthetic demo sample count")
+    parser.add_argument("--no-pretrained", action="store_true", help="Disable pretrained EfficientNet backbone")
     parser.add_argument("--demo", action="store_true", help="Run instant synthetic sanity check")
     args = parser.parse_args()
     train_and_validate(args)

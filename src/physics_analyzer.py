@@ -98,11 +98,12 @@ def _compute_copy_move_evidence(rgb_256: np.ndarray, gray_256: np.ndarray) -> tu
     if len(blocks_norm) < 8:
         return 0.0, mask
 
-    if len(blocks_norm) > 650:
-        step = len(blocks_norm) // 650 + 1
-        blocks_norm = blocks_norm[::step]
-        blocks_rgb = blocks_rgb[::step]
-        coords = coords[::step]
+    if len(blocks_norm) > 1800:
+        # Subsample on an even spatial grid (stride 8) so shift alignment is preserved
+        even_idx = [k for k, (yy, xx) in enumerate(coords) if yy % 8 == 0 and xx % 8 == 0]
+        blocks_norm = [blocks_norm[k] for k in even_idx]
+        blocks_rgb = [blocks_rgb[k] for k in even_idx]
+        coords = [coords[k] for k in even_idx]
 
     B = np.stack(blocks_norm, axis=0)  # (N, 256)
     sim = B @ B.T
@@ -261,7 +262,7 @@ class PhysicsForensicAnalyzer:
         # Combine physics scores into calibrated [0, 1] tampering probability
         p_ela = float(np.clip((ela_z_score - 2.1) / 2.2, 0.0, 1.0))
         p_srm = float(np.clip((srm_z_score - 1.35) / 1.2, 0.0, 1.0))
-        p_fft = float(np.clip((fft_peak_z - 6.2) / 3.0, 0.0, 1.0))
+        p_fft = float(np.clip((fft_peak_z - 5.5) / 2.0, 0.0, 1.0))
         p_cm = cm_score
         p_meta = 0.90 if has_editing_tool else 0.0
 

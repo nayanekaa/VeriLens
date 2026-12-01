@@ -1,5 +1,6 @@
 import base64
 import io
+import json
 import os
 import numpy as np
 import torch
@@ -29,9 +30,16 @@ CHECKPOINT_PATH = os.environ.get("VERILENS_CHECKPOINT", "checkpoints/verilens_fu
 
 model = VeriLensNet(pretrained=False, ablation="full").to(DEVICE)
 DEMO_MODE = True
+IS_SYNTHETIC_CHECKPOINT = True
 if os.path.exists(CHECKPOINT_PATH):
     model.load_state_dict(torch.load(CHECKPOINT_PATH, map_location=DEVICE))
-    DEMO_MODE = False
+    meta_file = os.path.join(os.path.dirname(CHECKPOINT_PATH), "checkpoint_meta.json")
+    if os.path.exists(meta_file):
+        with open(meta_file, "r") as mf:
+            IS_SYNTHETIC_CHECKPOINT = bool(json.load(mf).get("demo_trained", True))
+    else:
+        IS_SYNTHETIC_CHECKPOINT = True
+    DEMO_MODE = IS_SYNTHETIC_CHECKPOINT
 model.eval()
 
 rgb_transform = get_rgb_transform(256)
@@ -66,13 +74,15 @@ async def analyze_image(file: UploadFile = File(...)):
 
     raw_bytes = await file.read()
     try:
-        pil_img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+        pil_raw = Image.open(io.BytesIO(raw_bytes))
+        pil_raw.load()
+        pil_img = pil_raw.convert("RGB")
     except Exception:
         raise HTTPException(status_code=400, detail="Could not decode image.")
 
     rgb_t = rgb_transform(pil_img).unsqueeze(0).to(DEVICE)
     fft_t = compute_fft_spectrum(pil_img, size=(256, 256)).unsqueeze(0).to(DEVICE)
-    meta_t, meta_info = extract_forensic_metadata(pil_img)
+    meta_t, meta_info = extract_forensic_metadata(pil_raw)
     meta_t = meta_t.unsqueeze(0).to(DEVICE)
 
     with torch.no_grad():
@@ -91,11 +101,15 @@ async def analyze_image(file: UploadFile = File(...)):
         neural_mask = torch.sigmoid(out["mask_logits"][0, 0]).cpu().numpy()
 
         # Domain-agnostic physical forensic verification (ELA, SRM, FFT, Copy-Move, Metadata)
-        phys = physics_analyzer.analyze(pil_img, meta_info)
+        phys = physics_analyzer.analyze(pil_raw, meta_info)
         phys_prob = phys["physics_prob"]
 
         if phys_prob >= 0.40:
-            prob_manipulated = float(1.0 - (1.0 - neural_prob) * (1.0 - phys_prob))
+            prob_manipulated = (
+                max(phys_prob, 0.25 * neural_prob + 0.75 * phys_prob)
+                if IS_SYNTHETIC_CHECKPOINT
+                else float(1.0 - (1.0 - neural_prob) * (1.0 - phys_prob))
+            )
             ch = phys["channel_probs"]
             ch_sum = sum(ch.values())
             if ch_sum > 1e-6:
@@ -105,10 +119,16 @@ async def analyze_image(file: UploadFile = File(...)):
                 }
                 b_sum = sum(blended.values())
                 modality_weights = {k: round(v / b_sum, 4) for k, v in blended.items()}
+        elif IS_SYNTHETIC_CHECKPOINT:
+            # Synthetic-trained checkpoint is not calibrated on real photos; prevent OOD false positives
+            prob_manipulated = float(0.45 * neural_prob + 0.55 * phys_prob)
         else:
             prob_manipulated = neural_prob
 
-        mask_prob = np.clip(np.maximum(neural_mask, phys["physics_mask"]), 0.0, 1.0)
+        effective_neural_mask = (
+            neural_mask * 0.35 if (IS_SYNTHETIC_CHECKPOINT and phys_prob < 0.40) else neural_mask
+        )
+        mask_prob = np.clip(np.maximum(effective_neural_mask, phys["physics_mask"]), 0.0, 1.0)
         tampered_area_pct = float((mask_prob > 0.5).mean() * 100.0)
 
         # Build visual maps

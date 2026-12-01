@@ -88,7 +88,7 @@ def _compute_copy_move_evidence(rgb_256: np.ndarray, gray_256: np.ndarray) -> tu
             # Require genuine 2D structure (both x and y gradients) to reject 1D straight edges/walls
             gx = np.abs(np.diff(patch, axis=1)).mean()
             gy = np.abs(np.diff(patch, axis=0)).mean()
-            if std > 15.0 and gx > 2.2 and gy > 2.2:
+            if std > 18.0 and gx > 2.5 and gy > 2.5:
                 norm_patch = (patch - np.mean(patch)) / (std * grid + 1e-6)
                 blocks_norm.append(norm_patch.reshape(-1))
                 blocks_rgb.append(rgb_256[y : y + grid, x : x + grid].reshape(-1))
@@ -112,28 +112,35 @@ def _compute_copy_move_evidence(rgb_256: np.ndarray, gray_256: np.ndarray) -> tu
     dx = coords_arr[:, 1:2] - coords_arr[:, 1:2].T
     dist2 = dy * dy + dx * dx
 
-    # Require spatial separation >= 32 px and correlation > 0.985 (tolerates 0.5px resize shift)
-    matches = np.argwhere((sim > 0.985) & (dist2 >= 32 * 32))
+    # Require spatial separation >= 36 px and high correlation > 0.986
+    matches = np.argwhere((sim > 0.986) & (dist2 >= 36 * 36))
     if len(matches) == 0:
         return 0.0, mask
 
-    # Verify raw RGB similarity (allows mild JPEG Q70-90 offset while rejecting periodic waves)
+    # Verify raw RGB similarity and group by displacement + disjoint 16x16 grid cells
     R = np.stack(blocks_rgb, axis=0).astype(np.float32)
     shifts = {}
     for i, j in matches:
         if i >= j:
             continue
         mae = float(np.mean(np.abs(R[i] - R[j])))
-        if mae > 10.0:
+        if mae > 9.5:
             continue
         sy = int(coords_arr[j, 0] - coords_arr[i, 0])
         sx = int(coords_arr[j, 1] - coords_arr[i, 1])
         key = (sy // 8, sx // 8)
         shifts.setdefault(key, []).append((i, j))
 
-    best_pairs = max(shifts.values(), key=len) if shifts else []
-    num_coherent = len(best_pairs)
-    if num_coherent < 6:
+    # Count distinct non-overlapping 16x16 source cells per displacement to reject small symmetries
+    best_pairs = []
+    best_disjoint = 0
+    for pairs in shifts.values():
+        disjoint_cells = {(int(coords_arr[i, 0]) // 16, int(coords_arr[i, 1]) // 16) for i, _ in pairs}
+        if len(disjoint_cells) > best_disjoint:
+            best_disjoint = len(disjoint_cells)
+            best_pairs = pairs
+
+    if best_disjoint < 3:
         return 0.0, mask
 
     for i, j in best_pairs:
@@ -142,7 +149,7 @@ def _compute_copy_move_evidence(rgb_256: np.ndarray, gray_256: np.ndarray) -> tu
         mask[y1 : y1 + grid, x1 : x1 + grid] = 1.0
         mask[y2 : y2 + grid, x2 : x2 + grid] = 1.0
 
-    score = min(1.0, 0.55 + 0.08 * (num_coherent - 6))
+    score = min(1.0, 0.55 + 0.12 * (best_disjoint - 3))
     return float(score), mask
 
 
@@ -252,9 +259,9 @@ class PhysicsForensicAnalyzer:
         has_editing_tool = len(ext_meta.get("detected_editing_tools", [])) > 0
 
         # Combine physics scores into calibrated [0, 1] tampering probability
-        p_ela = float(np.clip((ela_z_score - 2.0) / 2.2, 0.0, 1.0))
-        p_srm = float(np.clip((srm_z_score - 0.85) / 0.85, 0.0, 1.0))
-        p_fft = float(np.clip((fft_peak_z - 6.0) / 3.0, 0.0, 1.0))
+        p_ela = float(np.clip((ela_z_score - 2.1) / 2.2, 0.0, 1.0))
+        p_srm = float(np.clip((srm_z_score - 1.35) / 1.2, 0.0, 1.0))
+        p_fft = float(np.clip((fft_peak_z - 6.2) / 3.0, 0.0, 1.0))
         p_cm = cm_score
         p_meta = 0.90 if has_editing_tool else 0.0
 

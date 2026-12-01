@@ -1,7 +1,7 @@
 import io
 import unittest
 import numpy as np
-from PIL import Image, ImageDraw, PngImagePlugin
+from PIL import Image, ImageDraw, ImageFilter, PngImagePlugin
 from src.physics_analyzer import PhysicsForensicAnalyzer
 from src.transforms import extract_forensic_metadata
 
@@ -65,6 +65,24 @@ class TestPhysicsAnalyzer(unittest.TestCase):
         res = self.analyzer.analyze(ps_img, meta)
         self.assertGreaterEqual(res["physics_prob"], 0.85)
         self.assertTrue(len(res["evidence"]) > 0)
+
+    def test_bokeh_portrait_symmetries_not_flagged(self):
+        rng = np.random.default_rng(1)
+        bg = Image.fromarray(np.clip(rng.normal(130, 35, (512, 512, 3)), 0, 255).astype(np.uint8)).filter(
+            ImageFilter.GaussianBlur(radius=6)
+        )
+        d = ImageDraw.Draw(bg)
+        d.ellipse([160, 120, 350, 380], fill=(195, 150, 120))
+        d.ellipse([210, 200, 235, 225], fill=(40, 30, 25))
+        d.ellipse([275, 200, 300, 225], fill=(40, 30, 25))
+        arr = np.array(bg, dtype=np.float32) + rng.normal(0, 3.5, (512, 512, 3))
+        buf = io.BytesIO()
+        Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).save(buf, format="JPEG", quality=88)
+        buf.seek(0)
+        bokeh = Image.open(buf).convert("RGB")
+        _, meta = extract_forensic_metadata(bokeh)
+        res = self.analyzer.analyze(bokeh, meta)
+        self.assertLess(res["physics_prob"], 0.40)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 import argparse
+import json
 import os
 import random
 import yaml
@@ -164,6 +165,9 @@ def train_and_validate(args):
                 cfg["training"]["checkpoint_dir"], f"verilens_{args.ablation}_best.pt"
             )
             torch.save(model.state_dict(), ckpt_path)
+            meta_path = os.path.join(cfg["training"]["checkpoint_dir"], "checkpoint_meta.json")
+            with open(meta_path, "w") as mf:
+                json.dump({"demo_trained": bool(args.demo), "ablation": args.ablation}, mf)
             print(f"  -> Saved best checkpoint to {ckpt_path}")
 
 

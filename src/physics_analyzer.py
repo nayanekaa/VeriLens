@@ -195,40 +195,41 @@ class PhysicsForensicAnalyzer:
         gy = np.abs(np.diff(gray_256, axis=0, prepend=gray_256[:1, :]))
         grad_256 = gx + gy
 
-        # Block-wise (16x16 grid of 16x16 blocks) edge- and variance-normalized ELA
+        # Block-wise (16x16 grid of 16x16 blocks) proportional edge-normalized ELA
         ela_blk = ela_256.reshape(16, 16, 16, 16).mean(axis=(1, 3))
         grd_blk = grad_256.reshape(16, 16, 16, 16).mean(axis=(1, 3))
-        std_blk = gray_256.reshape(16, 16, 16, 16).std(axis=(1, 3))
-        ela_norm = ela_blk / (1.0 + 0.08 * grd_blk + 0.04 * std_blk)
+        ela_norm = ela_blk / (4.0 + grd_blk)
         ela_med = float(np.median(ela_norm))
         ela_mad = float(np.median(np.abs(ela_norm - ela_med)))
         ela_p75 = float(np.percentile(ela_norm, 75))
-        ela_scale = max(1.4826 * ela_mad, 0.35 * ela_p75, 0.30)
+        ela_scale = max(1.4826 * ela_mad, 0.35 * ela_p75, 0.05)
         ela_z = np.maximum(0.0, (ela_norm - ela_med) / ela_scale)
         ela_z_score = float(np.percentile(ela_z, 96))
 
         # Smooth spatial ELA anomaly mask (256x256)
-        ela_blk_prob = np.clip((ela_z - 1.6) / 3.5, 0.0, 1.0).astype(np.float32)
+        ela_blk_prob = np.clip((ela_z - 2.6) / 2.5, 0.0, 1.0).astype(np.float32)
         ela_mask_256 = np.array(
             Image.fromarray(ela_blk_prob).resize((256, 256), Image.BILINEAR),
             dtype=np.float32,
         )
 
-        # 2. SRM Sensor Noise Variance Discontinuity (native crop/512px if large, else 256px)
+        # 2. SRM Sensor Noise Variance Discontinuity (proportional texture normalization)
         arr_256 = np.array(rgb_256, dtype=np.float32) / 255.0
         t_256 = torch.from_numpy(arr_256).permute(2, 0, 1).unsqueeze(0)
         with torch.no_grad():
             srm_256 = self.srm(t_256)[0].abs().mean(dim=0).numpy()
 
-        # Block median is robust to isolated sharp object edges while sensitive to noise floor changes
         srm_blk_med = np.median(srm_256.reshape(16, 16, 16, 16), axis=(1, 3))
-        srm_global_med = float(np.median(srm_blk_med))
-        srm_mad = float(np.median(np.abs(srm_blk_med - srm_global_med)))
-        srm_scale = max(1.4826 * srm_mad, 0.14 * (srm_global_med + 0.002), 0.0018)
-        srm_z = np.abs(srm_blk_med - srm_global_med) / srm_scale
+        grd_blk_med = np.median(grad_256.reshape(16, 16, 16, 16), axis=(1, 3))
+        srm_norm = srm_blk_med / (3.0 + grd_blk_med)
+        srm_global_med = float(np.median(srm_norm))
+        srm_mad = float(np.median(np.abs(srm_norm - srm_global_med)))
+        srm_p75 = float(np.percentile(srm_norm, 75))
+        srm_scale = max(1.4826 * srm_mad, 0.35 * srm_p75, 0.0005)
+        srm_z = np.abs(srm_norm - srm_global_med) / srm_scale
         srm_z_score = float(np.percentile(srm_z, 95))
 
-        srm_blk_prob = np.clip((srm_z - 0.85) / 1.5, 0.0, 1.0).astype(np.float32)
+        srm_blk_prob = np.clip((srm_z - 2.4) / 1.5, 0.0, 1.0).astype(np.float32)
         srm_mask_256 = np.array(
             Image.fromarray(srm_blk_prob).resize((256, 256), Image.BILINEAR),
             dtype=np.float32,
@@ -260,8 +261,8 @@ class PhysicsForensicAnalyzer:
         has_editing_tool = len(ext_meta.get("detected_editing_tools", [])) > 0
 
         # Combine physics scores into calibrated [0, 1] tampering probability
-        p_ela = float(np.clip((ela_z_score - 2.1) / 2.2, 0.0, 1.0))
-        p_srm = float(np.clip((srm_z_score - 1.35) / 1.2, 0.0, 1.0))
+        p_ela = float(np.clip((ela_z_score - 3.1) / 1.5, 0.0, 1.0))
+        p_srm = float(np.clip((srm_z_score - 2.75) / 1.5, 0.0, 1.0))
         p_fft = float(np.clip((fft_peak_z - 5.5) / 2.0, 0.0, 1.0))
         p_cm = cm_score
         p_meta = 0.90 if has_editing_tool else 0.0

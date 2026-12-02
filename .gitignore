@@ -52,6 +52,7 @@ data/*
 !data/authentic/.gitkeep
 !data/manipulated/.gitkeep
 !data/masks/.gitkeep
+data_eval_real/
 
 # IDEs and Editors
 .vscode/

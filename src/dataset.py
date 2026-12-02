@@ -40,6 +40,8 @@ class ForensicImageDataset(Dataset):
     def __getitem__(self, idx):
         img_path, label, mask_path = self.samples[idx]
         pil_img = Image.open(img_path).convert("RGB")
+        if max(pil_img.size) > 512:
+            pil_img.thumbnail((512, 512), Image.BILINEAR)
 
         if self.laundering is not None:
             pil_img = self.laundering(pil_img)
